@@ -402,9 +402,9 @@ def cmd_run(args):
             if reason is None and s["ram"] > lim["ram"] + HARD_RAM:
                 reason, over["ram"] = "ram", -1  # -1: stopped at once, not after SUSTAIN seconds
             if log:
-                log.writerow([round(time.monotonic() - t0, 1), s["cpu"], s["ram"], round(s["job_ram_gb"], 3),
+                log.writerow([round(time.monotonic() - t0, 1), s["cpu"], s["ram"], round(s["job_ram_gb"], 2),
                               s["cpu_temp"], nv.get("util"), nv.get("temp"), nv.get("mem"), duty,
-                              json.dumps(s["gpu"])])
+                              json.dumps({k: round(v, 1) for k, v in s["gpu"].items()})])
             if reason:
                 break
             if lim["throttle"]:

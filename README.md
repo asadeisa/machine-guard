@@ -11,6 +11,8 @@ Agents size jobs for a server: `make -j$(nproc)`, one test worker per core, a re
 that leaks memory. On a laptop that ends in a frozen desktop or a blue screen. This skill was written after exactly
 that: a render started by an agent blue-screened a 12-core laptop.
 
+Example from a 12-core laptop:
+
 ```text
 $ python scripts/guard.py run -- python burn_all_cores.py
 [guard] python: started (pid 14032) at low priority, on 6 of 12 cores | limits CPU 65%, RAM 80% (now 47%), NVIDIA 85 C
@@ -33,7 +35,10 @@ $ python scripts/guard.py run --ram 60 -- python eat_memory.py
 - **watch**: one line of load every 2 s.
 - **config**: limits saved per folder or per user.
 
-Defaults: CPU 65 %, RAM 80 %, NVIDIA 85 C. Works on Windows, Linux and macOS. Reads NVIDIA cards through
+Nothing is tuned to one machine: core counts, worker counts and free RAM are read from the computer it runs on.
+The defaults (CPU 65 %, RAM 80 %, NVIDIA 85 C) are a cautious starting point for a laptop, and every limit can be
+raised or lowered, per run (`--cpu 90`) or saved once (`guard.py config --cpu 90 --ram 90 --global`); `--cpu 100`
+lifts the CPU limit. Works on Windows, Linux and macOS. Reads NVIDIA cards through
 `nvidia-smi`, and on Windows also Intel and AMD GPU use from the counters Task Manager shows.
 
 ## Install

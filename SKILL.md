@@ -12,7 +12,9 @@ out-of-memory crash or a blue screen, and the agent never notices, because from 
 This skill gives the agent one command that runs any job inside limits, stops it before the machine falls over,
 and reports the peak of every part afterwards.
 
-Defaults: **CPU 65 %, RAM 80 %, NVIDIA GPU 85 C.** The user can change them (see "Limits").
+Nothing is fixed to one machine. Core counts, worker counts and free RAM are read from the computer it runs on,
+and every limit can be raised or lowered. The defaults, **CPU 65 %, RAM 80 %, NVIDIA GPU 85 C**, are a cautious
+starting point for a laptop; a desktop or workstation owner may well want them higher (see "Limits").
 
 ## Rules
 
@@ -67,7 +69,7 @@ Shell syntax is not interpreted. For pipes or `&&`, wrap a shell yourself:
   refused, interrupted), `reason`, `advice`, `exit_code`, `seconds`, `throttled_pct` and all peaks.
   The exit code is the command's own, or 75 when the guard stopped or refused it, or 130 after Ctrl+C.
 
-Example:
+Example from a 12-core laptop (your numbers come from your machine):
 
 ```text
 [guard] python: started (pid 14032) at low priority, on 6 of 12 cores | limits CPU 65%, RAM 80% (now 47%), NVIDIA 85 C
@@ -78,13 +80,28 @@ starting 12 workers, one per core
 
 ## Limits
 
+Every limit goes both ways: lower it on a small or hot laptop, raise it on a desktop or a build server.
+
+| Limit | Default | Lower it (careful) | Raise it (more speed) | Off |
+|---|---|---|---|---|
+| `cpu` | 65 % | `--cpu 50` | `--cpu 90` | `--cpu 100` (every core, no throttling) |
+| `ram` | 80 % | `--ram 70` | `--ram 90` | `--ram 100` |
+| `gpu_temp` | 85 C | `--gpu-temp 78` | `--gpu-temp 88` | `--gpu-temp 0` |
+| `cpu_temp` | off | `--cpu-temp 85` | | default |
+| `job_ram` | off | `--job-ram 4` (GB) | | default |
+| `cores` | from `cpu` | `--cores 2` | `--cores 16` | `--cores 0` (do not pin) |
+
 Order, later wins: built-in defaults, `~/.machine-guard.json`, `./.machine-guard.json`, command-line flags.
 When the user states a limit ("keep RAM under 70 %"), save it with `config` (`--global` if they mean every
 project) so every later run uses it. Keys: `cpu`, `ram`, `gpu_temp`, `cpu_temp`, `job_ram`, `cores`, `throttle`,
 `wait`.
 
-Cores: unless `--cores` is given, the job gets `cores x cpu limit x 0.8` cores (6 of 12 at 65 %), which leaves
-room for the desktop and the agent itself.
+Cores: unless `--cores` is given, the job gets `cores x cpu limit x 0.8` of this machine's cores, which leaves room
+for the desktop and the agent itself. At the default 65 % that is about half: 1 of 2, 2 of 4, 4 of 8, 8 of 16,
+33 of 64. At `--cpu 100` the job gets every core. Never assume a core count; `check` prints this machine's.
+
+Raise a limit only when the user asks. If a job is stopped, make it lighter first (rule 4), and if the limit
+itself seems too strict for this machine, say so and let the user decide.
 
 ## What it can read
 

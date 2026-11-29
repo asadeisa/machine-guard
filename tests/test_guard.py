@@ -129,3 +129,17 @@ def test_log_writes_one_row_per_second(tmp_path):
     rows = log.read_text().strip().splitlines()
     assert rows[0].startswith("t,cpu,ram")
     assert len(rows) >= 3
+
+
+def test_core_share_follows_the_machine_and_the_limit(monkeypatch):
+    for n, want in ((2, 1), (4, 2), (8, 4), (12, 6), (16, 8), (64, 33)):
+        monkeypatch.setattr(guard, "allowed_cores", lambda n=n: list(range(n)))
+        lim = dict(guard.DEFAULTS)
+        cores, total = guard.job_cores(lim)
+        if guard.CAN_PIN:
+            assert (len(cores), total) == (want, n)
+        lim["cpu"] = 100  # no CPU limit: every core, nothing pinned
+        assert guard.job_cores(lim) == (None, n)
+        lim["cpu"], lim["cores"] = 100, 3  # --cores still wins
+        if guard.CAN_PIN:
+            assert len(guard.job_cores(lim)[0]) == min(3, n)

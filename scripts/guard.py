@@ -95,8 +95,8 @@ def allowed_cores():
 def job_cores(lim):
     """Cores the job may use: --cores, else enough to stay under the CPU limit with room for the desktop."""
     cores = allowed_cores()
-    if not CAN_PIN or lim["cores"] == 0:
-        return None, len(cores)
+    if not CAN_PIN or lim["cores"] == 0 or (lim["cpu"] >= 100 and not lim["cores"]):
+        return None, len(cores)  # --cpu 100: no CPU limit, every core
     keep = int(lim["cores"]) if lim["cores"] else int(len(cores) * lim["cpu"] / 100 * 0.8)
     keep = max(1, min(keep, len(cores)))
     return cores[:keep], len(cores)
@@ -407,7 +407,7 @@ def cmd_run(args):
                               json.dumps({k: round(v, 1) for k, v in s["gpu"].items()})])
             if reason:
                 break
-            if lim["throttle"]:
+            if lim["throttle"] and lim["cpu"] < 100:
                 cpu_over = cpu_over + 1 if s["cpu"] > lim["cpu"] else 0
                 new = next_duty(duty, s["cpu"], lim["cpu"], cpu_over)
                 if new < 1.0 <= duty:
@@ -456,8 +456,8 @@ def build_parser():
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def limits(p):
-        p.add_argument("--cpu", type=float, help="machine CPU limit in %% (default 65)")
-        p.add_argument("--ram", type=float, help="machine RAM limit in %% (default 80)")
+        p.add_argument("--cpu", type=float, help="machine CPU limit in %% (default 65; 100 = no CPU limit)")
+        p.add_argument("--ram", type=float, help="machine RAM limit in %% (default 80; 100 = off)")
         p.add_argument("--gpu-temp", dest="gpu_temp", type=float, help="NVIDIA temperature limit in C (default 85; 0 = off)")
         p.add_argument("--cpu-temp", dest="cpu_temp", type=float, help="CPU temperature limit in C (Linux; off by default)")
         p.add_argument("--job-ram", dest="job_ram", type=float, help="memory cap in GB for the job and all its processes")

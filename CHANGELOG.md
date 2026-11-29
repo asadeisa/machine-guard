@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 - 2026-11-29
+
+- `--cpu 100` lifts the CPU limit: every core, no throttling.
+- SKILL.md and README: limits can be raised as well as lowered; core counts come from each machine.
+
 ## 1.0.0 - 2026-11-29
 
 First release.

@@ -1,0 +1,114 @@
+---
+name: machine-guard
+description: Run heavy jobs inside CPU, RAM and GPU limits so they cannot freeze, overheat or crash the user's computer. Use before starting anything that can load the whole machine - builds (gradle, cargo, webpack, flutter, docker build), full test suites, ML training or inference, video renders and ffmpeg encodes, many headless browsers, data processing, large installs - and whenever the user says their laptop froze, crashed, blue-screened, overheated or got slow during agent work, or asks to keep CPU, RAM or GPU under a limit.
+---
+
+# Machine Guard
+
+Agents start jobs sized for a server: `make -j$(nproc)`, a test runner with one worker per core, a render that
+fills the GPU, a script that leaks memory. On a laptop that means a frozen desktop, a fan at full speed, an
+out-of-memory crash or a blue screen, and the agent never notices, because from inside the job everything looked fine.
+
+This skill gives the agent one command that runs any job inside limits, stops it before the machine falls over,
+and reports the peak of every part afterwards.
+
+Defaults: **CPU 65 %, RAM 80 %, NVIDIA GPU 85 C.** The user can change them (see "Limits").
+
+## Rules
+
+1. **Check before a heavy job.** Run `check`. If it says WAIT, tell the user why and do not start.
+2. **Size the job to the machine.** Use the worker count `check` prints for `-j`, `--workers`, `--jobs`,
+   `--max-workers`, `-n` (pytest-xdist), `--parallel`, thread pools and batch sizes. Never "one per core".
+3. **Run every heavy command through `run`.** Wrap the real command, nothing else changes:
+   `python <skill>/scripts/guard.py run -- npm run build`
+4. **Exit code 75 means the guard stopped the job.** Read the `[guard] next:` line, make the job lighter (half the
+   workers, a smaller batch, lower resolution, close what is not needed), then run it again through the guard.
+   Never rerun the same command unchanged, and never raise a limit by yourself to get past it.
+5. **Report the peaks.** After a heavy job, tell the user the `[guard] peaks:` line in one sentence.
+6. **Spread the load.** If the guard warns that one part sits at 95 % while others are idle, move work to the idle
+   part when the tool allows it (for example `h264_nvenc` instead of `libx264` in ffmpeg when the NVIDIA card is idle).
+
+`<skill>` is this skill's folder, for example `~/.claude/skills/machine-guard`.
+
+## Commands
+
+```bash
+python <skill>/scripts/guard.py check            # load now, limits, how many workers fit, OK or WAIT
+python <skill>/scripts/guard.py check --json     # the same for scripts
+python <skill>/scripts/guard.py run -- <command> [args...]
+python <skill>/scripts/guard.py watch            # one line every 2 s until Ctrl+C (--count N to stop)
+python <skill>/scripts/guard.py config --cpu 60 --ram 75            # save limits for this folder
+python <skill>/scripts/guard.py config --ram 70 --global            # save limits for this user
+```
+
+`run` options: `--cpu`, `--ram` (percent of the machine), `--gpu-temp` (C, 0 = off), `--cpu-temp` (C, Linux),
+`--job-ram` (GB cap for the job and every process it starts), `--cores N` (pin to N cores, 0 = do not pin),
+`--no-throttle`, `--wait S` (seconds to wait for RAM before refusing, default 60), `--label`, `--every N` (status
+line every N seconds), `--log file.csv` (one row per second).
+
+Shell syntax is not interpreted. For pipes or `&&`, wrap a shell yourself:
+`guard.py run -- bash -c "npm ci && npm run build"` or `guard.py run -- cmd /c "npm ci && npm run build"`.
+
+## What `run` does
+
+- **Before starting:** if RAM is within 5 points of its limit, waits up to `--wait` seconds for it to drop, then
+  refuses (exit 75) instead of starting into a full machine.
+- **At start:** runs the command at low priority (Windows below-normal, `nice 10` elsewhere) and pinned to part of
+  the cores (Windows, Linux), so it cannot take every core. On Windows the process is created suspended and pinned
+  before its first instruction. Every process it starts later (compilers, browsers, ffmpeg, workers) inherits both.
+- **While it runs**, once a second:
+  - CPU still over the limit for 5 s (other load, or macOS, which cannot pin cores): the job is throttled, paused
+    and resumed within each second, never below a quarter of the time.
+  - RAM over its limit for 3 s, or more than 3 points over it at once: the job and every process it started are
+    stopped.
+  - NVIDIA card over its temperature limit for 3 s, CPU over `--cpu-temp`, or the job over `--job-ram`: stopped.
+  - One part at 95 % for 10 s: one warning to spread the load.
+- **At the end:** the peak of every part, then one line `GUARD_RESULT {json}` with `status` (completed, stopped,
+  refused, interrupted), `reason`, `advice`, `exit_code`, `seconds`, `throttled_pct` and all peaks.
+  The exit code is the command's own, or 75 when the guard stopped or refused it, or 130 after Ctrl+C.
+
+Example:
+
+```text
+[guard] python: started (pid 14032) at low priority, on 6 of 12 cores | limits CPU 65%, RAM 80% (now 47%), NVIDIA 85 C
+starting 12 workers, one per core
+[guard] python: finished in 22 s with exit code 0
+[guard] peaks: CPU 62% | RAM 48% | job memory 0.2 GB | NVIDIA 1% (encoder 0%, 54 C, 0 MB) | Intel GPU 2%
+```
+
+## Limits
+
+Order, later wins: built-in defaults, `~/.machine-guard.json`, `./.machine-guard.json`, command-line flags.
+When the user states a limit ("keep RAM under 70 %"), save it with `config` (`--global` if they mean every
+project) so every later run uses it. Keys: `cpu`, `ram`, `gpu_temp`, `cpu_temp`, `job_ram`, `cores`, `throttle`,
+`wait`.
+
+Cores: unless `--cores` is given, the job gets `cores x cpu limit x 0.8` cores (6 of 12 at 65 %), which leaves
+room for the desktop and the agent itself.
+
+## What it can read
+
+| Part | Windows | Linux | macOS |
+|---|---|---|---|
+| CPU use, RAM use, job memory | yes | yes | yes |
+| Pin to cores | yes | yes | no (throttling instead) |
+| NVIDIA use, encoder, temperature, memory (`nvidia-smi`) | yes | yes | no NVIDIA cards |
+| Intel / AMD GPU use (Task Manager counters) | yes | no | no |
+| CPU temperature | no | when the kernel exposes it | no |
+
+A part the machine cannot report shows as `-` and has no limit.
+
+## Requirements
+
+Python 3.10+ and `pip install psutil`. NVIDIA readings need the NVIDIA driver (it includes `nvidia-smi`).
+
+## Security and permissions
+
+- **Runs only the command you give it**, with `subprocess.Popen` and an argument list (no shell).
+- **Starts one other program:** `nvidia-smi`, every 2 s, only if it is installed, to read the NVIDIA card.
+- **Pauses, resumes and stops processes**, but only the job it started and the processes that job started.
+- **Windows only:** reads GPU use through Windows system DLLs (`pdh.dll`, `dxgi.dll`) with ctypes
+  (`scripts/gpu_windows.py`).
+- **Files:** reads `.machine-guard.json` in the current folder and the home folder; writes it only on `config`;
+  writes a CSV only when given `--log`.
+- **No network access, no API keys, no environment variables.**

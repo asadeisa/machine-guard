@@ -34,6 +34,9 @@ $ python scripts/guard.py run --ram 60 -- python eat_memory.py
   `GUARD_RESULT` JSON line. Exit code 75 means "stopped: retry lighter".
 - **watch**: one line of load every 2 s.
 - **config**: limits saved per folder or per user.
+- **sentinel**: runs in the background and catches heavy commands the agent ran *without* the guard: slows them
+  when CPU stays over the limit, stops them before RAM runs out, and leaves the agent, its MCP servers and your
+  other programs alone. **inbox** tells the agent what happened, so it can rerun the job lighter.
 
 Nothing is tuned to one machine: core counts, worker counts and free RAM are read from the computer it runs on.
 The defaults (CPU 65 %, RAM 80 %, NVIDIA 85 C) are a cautious starting point for a laptop, and every limit can be

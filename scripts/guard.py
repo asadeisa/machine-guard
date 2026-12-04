@@ -5,6 +5,8 @@
     python guard.py run [limits] -- <command> [args]    run a command inside the limits, report the peaks
     python guard.py watch [--interval 2] [--count N]    print the load of every part until Ctrl+C
     python guard.py config [--cpu 65 --ram 80 ...]      save limits for this folder (or --global for this user)
+    python guard.py sentinel                            watch the machine; rein in agent commands run without `run`
+    python guard.py inbox                               what the sentinel did since the last read
 
 How `run` keeps the machine usable:
   - The job starts at low priority, pinned to part of the CPU cores (Windows, Linux). Every process it starts later
@@ -451,6 +453,76 @@ def cmd_run(args):
     return code
 
 
+def cmd_sentinel(args):
+    import sentinel as sn
+    scope = psutil.Process(args.scope) if args.scope else sn.find_scope()
+    if scope is None:
+        print("sentinel: cannot tell which process is the agent; pass --scope PID", file=sys.stderr)
+        return 2
+    files = sn.paths(scope.pid)
+    if args.list:
+        me = psutil.Process()
+        jobs = sn.Scan(scope, {me.pid} | {a.pid for a in me.parents()}, snapshot=False).jobs()
+        print(f"agent: {scope.name()} (pid {scope.pid}); commands it started through a shell: {len(jobs)}")
+        for root, procs in jobs.items():
+            print(f"  pid {root}: {len(procs)} process(es): {sn.short_cmd(next(p for p in procs if p.pid == root))}")
+        return 0
+    if args.stop:
+        files["stop"].write_text("stop", encoding="utf-8")
+        print(f"sentinel for {scope.name()} (pid {scope.pid}): asked to stop")
+        return 0
+    if files["pid"].exists():
+        try:
+            other = int(files["pid"].read_text())
+            if other != os.getpid() and psutil.pid_exists(other) and "python" in psutil.Process(other).name().lower():
+                print(f"sentinel already watching {scope.name()} (pid {scope.pid}) as pid {other}")
+                return 0
+        except (ValueError, psutil.Error):
+            pass
+    files["stop"].unlink(missing_ok=True)
+    files["pid"].write_text(str(os.getpid()), encoding="utf-8")
+    lim, _ = load_limits(args)
+    sm = Sampler()
+    list(psutil.process_iter(["ppid", "name"]))  # warm the process table (slow the first time on Windows)
+    say(f"sentinel: watching commands started by {scope.name()} (pid {scope.pid}) | limits CPU {lim['cpu']:.0f}%, "
+        f"RAM {lim['ram']:.0f}%" + (f", NVIDIA {lim['gpu_temp']:.0f} C" if sm.smi and lim["gpu_temp"] else "")
+        + (f", job memory {lim['job_ram']} GB" if lim["job_ram"] else "") + f" | inbox: {files['events']}")
+    try:
+        sn.Sentinel(lim, scope, files, say, job_cores, next_duty, sm).run(args.duration)
+    finally:
+        files["pid"].unlink(missing_ok=True)
+        files["stop"].unlink(missing_ok=True)
+    say("sentinel: stopped")
+    return 0
+
+
+def cmd_inbox(args):
+    import sentinel as sn
+    scope = psutil.Process(args.scope) if args.scope else sn.find_scope()
+    if scope is None:
+        print("inbox: cannot tell which process is the agent; pass --scope PID", file=sys.stderr)
+        return 2
+    files = sn.paths(scope.pid)
+    events = sn.read_inbox(files, show_all=args.all)
+    running = files["pid"].exists()
+    if args.json:
+        print(json.dumps({"sentinel_running": running, "events": events}, indent=2))
+        return 0
+    if not running:
+        print("sentinel: not running for this agent (start it: guard.py sentinel, in the background)")
+    if not events:
+        print("inbox: nothing new")
+    for e in events:
+        job = e.get("job") or {}
+        what = f"{job.get('cmd') or job.get('name', '')}" if job else ""
+        print(f"[{e['t']}] {e['action'].upper()} ({e['reason']}) {what}")
+        if e.get("note"):
+            print(f"    {e['note']}")
+        if e.get("advice"):
+            print(f"    next: {e['advice']}")
+    return 0
+
+
 def build_parser():
     ap = argparse.ArgumentParser(prog="guard.py", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -478,6 +550,16 @@ def build_parser():
     p = sub.add_parser("watch", help="print the load of every part")
     p.add_argument("--interval", type=float, default=2.0)
     p.add_argument("--count", type=int)
+    p = sub.add_parser("sentinel", help="watch the machine and rein in heavy agent commands run without guard.py")
+    limits(p)
+    p.add_argument("--scope", type=int, help="pid of the agent process (default: found automatically)")
+    p.add_argument("--duration", type=float, help="stop after this many seconds (default: when the agent exits)")
+    p.add_argument("--stop", action="store_true", help="stop the sentinel watching this agent")
+    p.add_argument("--list", action="store_true", help="show which processes count as the agent's commands, and exit")
+    p = sub.add_parser("inbox", help="what the sentinel did since the last read")
+    p.add_argument("--scope", type=int)
+    p.add_argument("--all", action="store_true", help="every event, not only the new ones")
+    p.add_argument("--json", action="store_true")
     p = sub.add_parser("config", help="save limits in .machine-guard.json")
     limits(p)
     p.add_argument("--no-throttle", dest="throttle", action="store_const", const=False, default=None)
@@ -489,7 +571,8 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    return {"check": cmd_check, "run": cmd_run, "watch": cmd_watch, "config": cmd_config}[args.cmd](args)
+    return {"check": cmd_check, "run": cmd_run, "watch": cmd_watch, "config": cmd_config,
+            "sentinel": cmd_sentinel, "inbox": cmd_inbox}[args.cmd](args)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 - 2026-12-04
+
+- `sentinel`: watches the machine in the background and reins in heavy commands the agent ran without
+  `guard.py run` (slows them on CPU, stops them on RAM, memory cap or GPU heat). Only commands the agent started
+  through a shell are touched; the agent, its MCP servers and other programs never are.
+- `inbox`: tells the agent what the sentinel did, with what to do next.
+- Windows: commands behind Git Bash pipes and `timeout` stay attributed (reads Git Bash's own process table).
+
 ## 1.0.1 - 2026-11-29
 
 - `--cpu 100` lifts the CPU limit: every core, no throttling.

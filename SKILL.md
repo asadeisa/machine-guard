@@ -1,6 +1,6 @@
 ---
 name: machine-guard
-description: Run heavy jobs inside CPU, RAM and GPU limits so they cannot freeze, overheat or crash the user's computer. Use before starting anything that can load the whole machine - builds (gradle, cargo, webpack, flutter, docker build), full test suites, ML training or inference, video renders and ffmpeg encodes, many headless browsers, data processing, large installs - and whenever the user says their laptop froze, crashed, blue-screened, overheated or got slow during agent work, or asks to keep CPU, RAM or GPU under a limit.
+description: Run heavy jobs inside CPU, RAM and GPU limits so they cannot freeze, overheat or crash the user's computer. Use before starting anything that can load the whole machine - builds (gradle, cargo, webpack, flutter, docker build), full test suites, ML training or inference, video renders and ffmpeg encodes, many headless browsers, data processing, large installs - and and start its sentinel at the beginning of any session that will build, test or render; whenever the user says their laptop froze, crashed, blue-screened, overheated or got slow during agent work, or asks to keep CPU, RAM or GPU under a limit.
 ---
 
 # Machine Guard
@@ -18,6 +18,9 @@ starting point for a laptop; a desktop or workstation owner may well want them h
 
 ## Rules
 
+0. **Start the sentinel once per session**, in the background, before any heavy work:
+   `python <skill>/scripts/guard.py sentinel`. It catches heavy commands that were run without `guard.py run`.
+   After a heavy, slow or failed command, run `python <skill>/scripts/guard.py inbox` and act on it (see "Sentinel").
 1. **Check before a heavy job.** Run `check`. If it says WAIT, tell the user why and do not start.
 2. **Size the job to the machine.** Use the worker count `check` prints for `-j`, `--workers`, `--jobs`,
    `--max-workers`, `-n` (pytest-xdist), `--parallel`, thread pools and batch sizes. Never "one per core".
@@ -41,6 +44,10 @@ python <skill>/scripts/guard.py run -- <command> [args...]
 python <skill>/scripts/guard.py watch            # one line every 2 s until Ctrl+C (--count N to stop)
 python <skill>/scripts/guard.py config --cpu 60 --ram 75            # save limits for this folder
 python <skill>/scripts/guard.py config --ram 70 --global            # save limits for this user
+python <skill>/scripts/guard.py sentinel        # in the background: watch for heavy commands run without `run`
+python <skill>/scripts/guard.py inbox           # what the sentinel did since the last read
+python <skill>/scripts/guard.py sentinel --list # which processes count as this agent's commands
+python <skill>/scripts/guard.py sentinel --stop
 ```
 
 `run` options: `--cpu`, `--ram` (percent of the machine), `--gpu-temp` (C, 0 = off), `--cpu-temp` (C, Linux),
@@ -77,6 +84,31 @@ starting 12 workers, one per core
 [guard] python: finished in 22 s with exit code 0
 [guard] peaks: CPU 62% | RAM 48% | job memory 0.2 GB | NVIDIA 1% (encoder 0%, 54 C, 0 MB) | Intel GPU 2%
 ```
+
+## Sentinel
+
+`run` only protects commands that go through it. The sentinel covers the ones that did not: a test command run
+directly, a build in a pipeline, a script started by another script.
+
+- **Whose processes:** the agent's own process is found automatically (the first ancestor that is not a shell or a
+  Python launcher; `--scope PID` overrides). Only processes the agent started *through a shell* are candidates: its
+  terminal commands and everything they start. Never touched: the agent itself, its MCP servers (anything whose
+  arguments name MCP), anything already running when the sentinel started, jobs under `guard.py run`, and every
+  other program on the machine. `sentinel --list` shows the current candidates.
+- **The brake (it acts first, because the agent cannot read anything while a command runs):**
+  - CPU over the limit for 5 s: the heaviest agent command gets low priority and is pinned to part of the cores;
+    if CPU is still over 5 s later, it is paused and resumed within each second until the machine calms down.
+    CPU alone never stops a command.
+  - RAM over the limit for 3 s (or 3 points over at once): the agent command holding the most memory is stopped,
+    with everything it started. `--job-ram GB`: any agent command over that size is stopped.
+  - NVIDIA over `--gpu-temp` for 3 s: the agent command using the GPU (as `nvidia-smi` reports it) is stopped.
+- **The decision is yours:** every action goes to an inbox file. Run `guard.py inbox` after a heavy, slow or
+  failed command. For each event it prints what was done and a `next:` line. Follow it: rerun the command lighter
+  and through `guard.py run`, and tell the user in one sentence what happened.
+- It stops by itself when the agent process exits (or after `--duration S`, or on `sentinel --stop`). One sentinel
+  per agent; starting a second one just reports the first.
+- Windows with Git Bash: pipelines and tools like `timeout` break the Windows parent chain, so the sentinel also
+  reads Git Bash's own process table (`ps -l` from Git's `usr/bin`) to keep those commands attributed.
 
 ## Limits
 
@@ -122,10 +154,13 @@ Python 3.10+ and `pip install psutil`. NVIDIA readings need the NVIDIA driver (i
 ## Security and permissions
 
 - **Runs only the command you give it**, with `subprocess.Popen` and an argument list (no shell).
-- **Starts one other program:** `nvidia-smi`, every 2 s, only if it is installed, to read the NVIDIA card.
-- **Pauses, resumes and stops processes**, but only the job it started and the processes that job started.
+- **Starts other programs only to read:** `nvidia-smi` (every 2 s, if installed) for the NVIDIA card; on Windows
+  the sentinel also runs Git Bash's `ps -l` (if Git Bash is the agent's shell) to read its process table.
+- **Changes other processes only within its scope:** `run` pauses, resumes and stops only the job it started and
+  that job's processes. The sentinel lowers priority, pins, pauses or stops only commands the agent started
+  through a shell (see "Sentinel"), never the agent, its MCP servers or other programs.
 - **Windows only:** reads GPU use through Windows system DLLs (`pdh.dll`, `dxgi.dll`) with ctypes
   (`scripts/gpu_windows.py`).
 - **Files:** reads `.machine-guard.json` in the current folder and the home folder; writes it only on `config`;
-  writes a CSV only when given `--log`.
+  writes a CSV only when given `--log`; the sentinel keeps its inbox, pid and stop files in `~/.machine-guard/`.
 - **No network access, no API keys, no environment variables.**

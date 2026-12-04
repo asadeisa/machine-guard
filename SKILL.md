@@ -1,6 +1,6 @@
 ---
 name: machine-guard
-description: Run heavy jobs inside CPU, RAM and GPU limits so they cannot freeze, overheat or crash the user's computer. Use before starting anything that can load the whole machine - builds (gradle, cargo, webpack, flutter, docker build), full test suites, ML training or inference, video renders and ffmpeg encodes, many headless browsers, data processing, large installs - and and start its sentinel at the beginning of any session that will build, test or render; whenever the user says their laptop froze, crashed, blue-screened, overheated or got slow during agent work, or asks to keep CPU, RAM or GPU under a limit.
+description: Run heavy jobs inside CPU, RAM and GPU limits so they cannot freeze, overheat or crash the user's computer. Use before starting anything that can load the whole machine - builds (gradle, cargo, webpack, flutter, docker build), full test suites, ML training or inference, video renders and ffmpeg encodes, many headless browsers, data processing, large installs. Also start its sentinel at the beginning of any session that will build, test or render, and use it whenever the user says their laptop froze, crashed, blue-screened, overheated or got slow during agent work, or asks to keep CPU, RAM or GPU under a limit.
 ---
 
 # Machine Guard

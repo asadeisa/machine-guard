@@ -463,7 +463,7 @@ def cmd_sentinel(args):
     if args.list:
         me = psutil.Process()
         jobs = sn.Scan(scope, {me.pid} | {a.pid for a in me.parents()}, snapshot=False).jobs()
-        print(f"agent: {scope.name()} (pid {scope.pid}); commands it started through a shell: {len(jobs)}")
+        print(f"agent: {scope.name()} (pid {scope.pid}); commands it started: {len(jobs)}")
         for root, procs in jobs.items():
             print(f"  pid {root}: {len(procs)} process(es): {sn.short_cmd(next(p for p in procs if p.pid == root))}")
         return 0

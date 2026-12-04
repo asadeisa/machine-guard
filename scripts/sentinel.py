@@ -6,8 +6,8 @@
 
 Which processes it may touch (and nothing else):
   the "scope" is the agent's own process, found by walking up from the sentinel past shells and Python launchers
-  (claude, codex, cursor, node...). Only processes that the agent started THROUGH A SHELL are candidates: the
-  commands it ran in its terminal and everything they started. The agent itself, its MCP servers, your browser,
+  (claude, codex, cursor, node...). Only processes the agent starts after the sentinel starts are candidates: the
+  commands it runs (through its shell or directly) and everything they start. The agent itself, its MCP servers, your browser,
   IDE and every other program are never touched. Also left alone: anything the agent was already running when the
   sentinel started, any process whose command line names MCP, and jobs under `guard.py run` (that guard has them).
 
@@ -83,7 +83,8 @@ def short_cmd(p):
         cmd = " ".join(p.cmdline())
     except psutil.Error:
         cmd = ""
-    return (cmd or p.name())[:160]
+    cmd = cmd or p.name()
+    return cmd if len(cmd) <= 200 else cmd[:80] + " ... " + cmd[-115:]  # keep the end: the script name is there
 
 
 class Scan:
@@ -149,8 +150,9 @@ class Scan:
                         kids.setdefault(parent, []).append(child)
         out, visited = {}, set()
         # (pid, inside a shell?, job root pid)
-        stack = [(c, base(procs[c].info["name"]) in SHELLS, None) for c in kids.get(self.scope.pid, [])
-                 if c in procs]
+        # Every child the agent starts counts: a shell is followed down to its commands, and a program the agent
+        # started directly is a command itself (a shell given one command may also turn into that command).
+        stack = [(c, True, None) for c in kids.get(self.scope.pid, []) if c in procs]
         while stack:
             pid, in_shell, root = stack.pop()
             if pid in visited:

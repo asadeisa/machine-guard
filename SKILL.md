@@ -91,8 +91,8 @@ starting 12 workers, one per core
 directly, a build in a pipeline, a script started by another script.
 
 - **Whose processes:** the agent's own process is found automatically (the first ancestor that is not a shell or a
-  Python launcher; `--scope PID` overrides). Only processes the agent started *through a shell* are candidates: its
-  terminal commands and everything they start. Never touched: the agent itself, its MCP servers (anything whose
+  Python launcher; `--scope PID` overrides). Only processes the agent starts after the sentinel starts are candidates:
+  the commands it runs (through its shell or directly) and everything they start. Never touched: the agent itself, its MCP servers (anything whose
   arguments name MCP), anything already running when the sentinel started, jobs under `guard.py run`, and every
   other program on the machine. `sentinel --list` shows the current candidates.
 - **The brake (it acts first, because the agent cannot read anything while a command runs):**
@@ -157,8 +157,7 @@ Python 3.10+ and `pip install psutil`. NVIDIA readings need the NVIDIA driver (i
 - **Starts other programs only to read:** `nvidia-smi` (every 2 s, if installed) for the NVIDIA card; on Windows
   the sentinel also runs Git Bash's `ps -l` (if Git Bash is the agent's shell) to read its process table.
 - **Changes other processes only within its scope:** `run` pauses, resumes and stops only the job it started and
-  that job's processes. The sentinel lowers priority, pins, pauses or stops only commands the agent started
-  through a shell (see "Sentinel"), never the agent, its MCP servers or other programs.
+  that job's processes. The sentinel lowers priority, pins, pauses or stops only commands the agent started (see "Sentinel"), never the agent, its MCP servers or other programs.
 - **Windows only:** reads GPU use through Windows system DLLs (`pdh.dll`, `dxgi.dll`) with ctypes
   (`scripts/gpu_windows.py`).
 - **Files:** reads `.machine-guard.json` in the current folder and the home folder; writes it only on `config`;

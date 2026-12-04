@@ -45,6 +45,7 @@ def run_case(tmp_path, job_code, sentinel_args, helper_secs=12, duration=20):
     sent = subprocess.Popen([PY, GUARD, "sentinel", "--scope", str(agent.pid), "--duration", str(duration),
                              *sentinel_args], stdout=subprocess.PIPE, text=True)
     helper_nice = None
+    agent_nice = psutil.Process(agent.pid).nice()  # CI runners do not start processes at normal priority
     deadline = time.time() + 60
     while agent.poll() is None and time.time() < deadline:
         for c in psutil.Process(agent.pid).children():
@@ -63,11 +64,7 @@ def run_case(tmp_path, job_code, sentinel_args, helper_secs=12, duration=20):
         events = [json.loads(x) for x in files["events"].read_text().splitlines() if x.strip()]
     for f in files.values():
         f.unlink(missing_ok=True)
-    return out, events, helper_nice
-
-
-def normal_nice():
-    return psutil.NORMAL_PRIORITY_CLASS if os.name == "nt" else 0
+    return out, events, (helper_nice, agent_nice)
 
 
 def test_slows_a_busy_agent_command_but_not_the_agents_helper(tmp_path):
@@ -77,7 +74,7 @@ def test_slows_a_busy_agent_command_but_not_the_agents_helper(tmp_path):
     assert slowed, events
     assert "job" in slowed[0]["job"]["cmd"]
     assert all("fake-mcp-server" not in ((e.get("job") or {}).get("cmd") or "") for e in events)
-    assert helper_nice == normal_nice()  # the MCP-like helper keeps its priority
+    assert helper_nice[0] == helper_nice[1]  # the MCP-like helper keeps the agent's priority
     assert "JOB_EXIT 0" in out  # CPU alone never stops a job
 
 
